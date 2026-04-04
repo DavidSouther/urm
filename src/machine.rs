@@ -45,10 +45,10 @@ impl std::fmt::Display for Instruction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Instruction::Unknown => write!(f, "unknown")?,
-            Instruction::Zero(r) => write!(f, "J({})", *r)?,
+            Instruction::Zero(r) => write!(f, "Z({})", *r)?,
             Instruction::Successor(r) => write!(f, "S({})", *r)?,
-            Instruction::Transfer(s, r) => write!(f, "T({}, {})", *s, *r)?,
-            Instruction::Jump(a, b, d) => write!(f, "J({}, {}, {})", *a, *b, *d)?,
+            Instruction::Transfer(s, r) => write!(f, "T({},{})", *s, *r)?,
+            Instruction::Jump(a, b, d) => write!(f, "J({},{},{})", *a, *b, *d)?,
         };
         Ok(())
     }
@@ -59,6 +59,19 @@ pub struct Program {
     inputs: usize,
     offset: usize,
     instructions: Vec<Instruction>,
+}
+
+use std::fmt::Write;
+impl std::fmt::Display for Program {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut result = String::from("[");
+        for i in &self.instructions {
+            write!(result, "{i} ")?;
+        }
+        result.pop();
+        result.push(']');
+        write!(f, "{result}")
+    }
 }
 
 impl From<Vec<Instruction>> for Program {

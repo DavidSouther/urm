@@ -160,6 +160,18 @@ impl From<(usize, usize, usize)> for Value {
     }
 }
 
+impl PartialEq<usize> for Value {
+    fn eq(&self, other: &usize) -> bool {
+        usize::from(self) == *other
+    }
+}
+
+impl PartialEq<Value> for usize {
+    fn eq(&self, other: &Value) -> bool {
+        other == self
+    }
+}
+
 impl FromIterator<usize> for Value {
     fn from_iter<T: IntoIterator<Item = usize>>(iter: T) -> Self {
         Self::Tau(iter.into_iter().map(|u| Value::Unit(u).into()).collect())
@@ -209,13 +221,28 @@ impl From<&Value> for usize {
     }
 }
 
+// Find the largest power of 2 that cleanly divides x
+fn pow2(x: usize) -> usize {
+    if x % 2 == 1 {
+        return 0;
+    }
+    for i in 1..(x as u32 + 1) {
+        if x % 2usize.pow(i) != 0 {
+            return (i - 1) as usize;
+        }
+    }
+    return 0;
+}
+
 impl From<&Value> for (usize, usize) {
     fn from(value: &Value) -> Self {
         match value {
             Value::Unit(x) => {
-                let y = f64::try_from(u32::try_from(*x + 1).unwrap()).unwrap();
-                let m = y.log2().floor() as i32;
-                let n = ((y / (2f64.powi(m))) - 1f64) * 0.5f64;
+                let x1 = f64::try_from(u32::try_from(*x + 1).unwrap()).unwrap();
+                let m = pow2(x + 1);
+                let den = 2f64.powi(m as i32);
+                let rat = x1 / den;
+                let n = (rat - 1f64) * 0.5f64;
                 let m = usize::try_from(m).unwrap();
                 let n = usize::try_from(n.floor() as i32).unwrap();
 
@@ -252,6 +279,23 @@ impl From<&Value> for (usize, usize, usize) {
         }
     }
 }
+
+impl From<Value> for usize {
+    fn from(value: Value) -> Self {
+        (&value).into()
+    }
+}
+impl From<Value> for (usize, usize) {
+    fn from(value: Value) -> Self {
+        (&value).into()
+    }
+}
+impl From<Value> for (usize, usize, usize) {
+    fn from(value: Value) -> Self {
+        (&value).into()
+    }
+}
+
 impl From<Number> for Instruction {
     fn from(value: Number) -> Self {
         match value {
@@ -309,11 +353,7 @@ fn tau_i(value: usize) -> Vec<usize> {
 impl From<&Program> for Number {
     fn from(value: &Program) -> Self {
         Number::new(Value::Tau(
-            value
-                .instructions()
-                .iter()
-                .map(Into::into)
-                .collect(),
+            value.instructions().iter().map(Into::into).collect(),
         ))
     }
 }
@@ -361,6 +401,38 @@ mod test {
     use crate::URM;
     use crate::machine::{Instruction, Program};
     use crate::number::{Number, Value};
+
+    #[test]
+    fn usize_tuple_from_value_manual() {
+        let (m, n): (usize, usize) = Value::Unit(0).into();
+        assert_eq!((m, n), (0, 0));
+
+        let (m, n): (usize, usize) = Value::Unit(1).into();
+        assert_eq!((m, n), (1, 0));
+
+        let (m, n): (usize, usize) = Value::Unit(2).into();
+        assert_eq!((m, n), (0, 1));
+
+        let (m, n): (usize, usize) = Value::Unit(3).into();
+        assert_eq!((m, n), (2, 0));
+
+        let (m, n): (usize, usize) = Value::Unit(4).into();
+        assert_eq!((m, n), (0, 2));
+
+        let (m, n): (usize, usize) = Value::Unit(5).into();
+        assert_eq!((m, n), (1, 1));
+    }
+
+    #[test]
+    fn inverses() {
+        for i in 0..10000 {
+            let v1 = &Value::from(i);
+            let pi: (usize, usize) = v1.into();
+            let xi: (usize, usize, usize) = v1.into();
+            assert_eq!(Value::from(pi), i);
+            assert_eq!(Value::from(xi), i);
+        }
+    }
 
     #[test]
     fn example_ch_4_1_5() {
@@ -422,6 +494,9 @@ mod test {
 
     #[test]
     fn ksi() {
+        let xi: (usize, usize, usize) = Value::from(125).into();
+        assert_eq!(xi, (2, 1, 32));
+
         let k = Value::from((3, 4, 2));
         assert_eq!(
             k,
@@ -440,7 +515,7 @@ mod test {
         let j_342: usize = Number::from(&Instruction::Jump(3, 4, 2)).into();
         let j_342_n = usize::from(j_342);
         assert_eq!(1610612735, j_342_n);
-        assert_eq!(Instruction::from(&503_usize), Instruction::Jump(3, 1, 1));
+        assert_eq!(Instruction::from(&503_usize), Instruction::Jump(2, 1, 32));
         let num = Number::from(&Program::from(URM! { T(3, 4) S(3) Z(1) }));
         assert_eq!(
             num,
