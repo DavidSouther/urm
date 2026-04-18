@@ -128,16 +128,16 @@ impl Program {
             .max()
             .unwrap_or(self.instructions.len());
         for i in 0..self.inputs {
-            other.instructions.push(Instruction::Transfer(l + i, i));
+            other.instructions.push(Instruction::Transfer(l + i + 1, i + 1));
         }
         for i in self.inputs..v {
-            other.instructions.push(Instruction::Zero(i))
+            other.instructions.push(Instruction::Zero(i + 1))
         }
         let other = other.standardize();
         let mut other = other.concatenate(self);
         other
             .instructions
-            .push(Instruction::Transfer(0, destination));
+            .push(Instruction::Transfer(1, destination));
         other
     }
 }
@@ -301,7 +301,7 @@ impl std::fmt::Display for Machine {
 
 #[cfg(test)]
 mod test {
-    use crate::{URM, machine::{Machine, Program}};
+    use crate::{URM, machine::{Instruction, Machine, Program}};
 
 
     fn example_2_1() -> Program {
@@ -335,6 +335,19 @@ mod test {
         assert_eq!(machine.steps(), 18);
         assert_eq!(machine.out(), 6);
         print!("{machine}");
+    }
+
+    #[test]
+    fn call_copies_output_to_destination_using_one_based_registers() {
+        // Successor program: S(1) computes R1+1, result stays in R1.
+        // offset=0 means the input is already in R1 before the call preamble runs.
+        // call(2) should produce: Transfer(1,1), S(1), Transfer(1,2)
+        // Running with R1=5 should leave R2=6.
+        let succ = Program::new(1, 0, vec![Instruction::Successor(1)]);
+        let composed = succ.call(2);
+        let mut machine = Machine::new(composed, vec![5]);
+        machine.run();
+        assert_eq!(machine.registers()[2], 6);
     }
 
     #[test]
