@@ -1,6 +1,6 @@
 use std::ops::{Add, Deref, Mul, Sub};
 
-use crate::machine::{Instruction, Program};
+use crate::machine::{Address, Instruction, Program, Register, next};
 
 #[derive(Clone, PartialEq)]
 pub struct Number {
@@ -304,15 +304,15 @@ impl From<Number> for Instruction {
                 scale,
                 offset,
             } if scale == 4 && offset < 4 => match offset {
-                0 => Instruction::Zero(usize::from(&value) + 1),
-                1 => Instruction::Successor(usize::from(&value) + 1),
+                0 => Instruction::Zero(next(usize::from(&value))),
+                1 => Instruction::Successor(next(usize::from(&value))),
                 2 => {
                     let (m, n): (usize, usize) = (&value).into();
-                    Instruction::Transfer(m + 1, n + 1)
+                    Instruction::Transfer(next(m), next(n))
                 }
                 3 => {
                     let (m, n, q): (usize, usize, usize) = (&value).into();
-                    Instruction::Jump(m, n, q)
+                    Instruction::Jump(Register(m), Register(n), Address(q))
                 }
                 _ => unreachable!(),
             },
@@ -381,10 +381,10 @@ impl From<&Instruction> for Number {
     fn from(value: &Instruction) -> Self {
         let (value, offset): (Value, i64) = match value {
             Instruction::Unknown => (0.into(), 0),
-            Instruction::Zero(n) => ((*n - 1,).into(), 0),
-            Instruction::Successor(n) => ((*n - 1,).into(), 1),
-            Instruction::Transfer(m, n) => ((*m - 1, *n - 1).into(), 2),
-            Instruction::Jump(m, n, q) => ((*m, *n, *q).into(), 3),
+            Instruction::Zero(n) => ((n.0 - 1,).into(), 0),
+            Instruction::Successor(n) => ((n.0 - 1,).into(), 1),
+            Instruction::Transfer(m, n) => ((m.0 - 1, n.0 - 1).into(), 2),
+            Instruction::Jump(m, n, q) => ((m.0, n.0, q.0).into(), 3),
         };
         Number {
             value,
@@ -472,7 +472,7 @@ mod test {
                 scale: 4
             }
         );
-        let program = Program::new(1, 0, instructions);
+        let program = Program::new(1, crate::machine::Register(0), instructions);
         println!("{:?}", Number::from(&program));
         let p = usize::from(Number::from(&program));
         assert_eq!(9007203549970431, p);
@@ -483,7 +483,7 @@ mod test {
             p,
             Program::new(
                 1,
-                0,
+                crate::machine::Register(0),
                 URM!(
                     S(2)
                     T(2, 1)
@@ -512,10 +512,10 @@ mod test {
 
     #[test]
     fn exercise_ch_4_1_6() {
-        let j_342: usize = Number::from(&Instruction::Jump(3, 4, 2)).into();
+        let j_342: usize = Number::from(&Instruction::Jump(crate::machine::Register(3), crate::machine::Register(4), crate::machine::Address(2))).into();
         let j_342_n = usize::from(j_342);
         assert_eq!(1610612735, j_342_n);
-        assert_eq!(Instruction::from(&503_usize), Instruction::Jump(2, 1, 32));
+        assert_eq!(Instruction::from(&503_usize), Instruction::Jump(crate::machine::Register(2), crate::machine::Register(1), crate::machine::Address(32)));
         let num = Number::from(&Program::from(URM! { T(3, 4) S(3) Z(1) }));
         assert_eq!(
             num,

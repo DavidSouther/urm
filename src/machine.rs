@@ -1,12 +1,54 @@
 use std::cmp::max;
+use std::fmt::Display;
+use std::fmt::Write;
+
+/// A Register wraps the usize index for reading from the URM registers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Register(pub(crate) usize);
+
+impl Display for Register {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// An Address wraps the usize index for reading from the URM program instruction list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Address(pub(crate) usize);
+impl std::ops::Add for Address {
+    type Output = Address;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        Address(self.0 + rhs.0)
+    }
+}
+impl Display for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+impl TryFrom<u64> for Address {
+    type Error = std::num::TryFromIntError;
+
+    fn try_from(value: u64) -> Result<Self, Self::Error> {
+        Ok(Self(value.try_into()?))
+    }
+}
+impl TryFrom<Address> for u64 {
+    type Error = std::num::TryFromIntError;
+
+    fn try_from(value: Address) -> Result<Self, Self::Error> {
+        Ok(value.0.try_into()?)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Instruction {
     Unknown,
-    Zero(usize),
-    Successor(usize),
-    Transfer(usize, usize), // Source, Destination
-    Jump(usize, usize, usize),
+    Zero(Register),
+    Successor(Register),
+    Transfer(Register, Register), // Source, Destination
+    Jump(Register, Register, Address),
 }
 
 impl Default for Instruction {
@@ -16,23 +58,23 @@ impl Default for Instruction {
 }
 
 impl Instruction {
-    pub fn standardize(&mut self, s: usize) {
+    pub fn standardize(&mut self, s: Address) {
         match self {
             Instruction::Jump(m, n, q) if *q > s => *self = Instruction::Jump(*m, *n, s),
             _ => (),
         }
     }
 
-    pub fn r#move(&mut self, s: usize) {
+    pub fn r#move(&mut self, s: Address) {
         match self {
             Instruction::Jump(m, n, q) => *self = Instruction::Jump(*m, *n, s + *q),
             _ => (),
         }
     }
 
-    pub fn max(&self) -> usize {
+    pub fn max(&self) -> Register {
         match self {
-            Instruction::Unknown => 0,
+            Instruction::Unknown => Register(0),
             Instruction::Zero(n) => *n,
             Instruction::Successor(n) => *n,
             Instruction::Transfer(m, n) => max(*m, *n),
@@ -56,12 +98,11 @@ impl std::fmt::Display for Instruction {
 
 #[derive(Debug, PartialEq)]
 pub struct Program {
-    inputs: usize,
-    offset: usize,
+    arity: usize,
+    offset: Register,
     instructions: Vec<Instruction>,
 }
 
-use std::fmt::Write;
 impl std::fmt::Display for Program {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut result = String::from("[");
@@ -76,14 +117,14 @@ impl std::fmt::Display for Program {
 
 impl From<Vec<Instruction>> for Program {
     fn from(value: Vec<Instruction>) -> Self {
-        Self::new(1, 0, value)
+        Self::new(1, Register(0), value)
     }
 }
 
 impl Program {
-    pub fn new(inputs: usize, offset: usize, instructions: Vec<Instruction>) -> Self {
+    pub fn new(inputs: usize, offset: Register, instructions: Vec<Instruction>) -> Self {
         Self {
-            inputs,
+            arity: inputs,
             offset,
             instructions,
         }
@@ -93,12 +134,16 @@ impl Program {
         &self.instructions
     }
 
-    pub fn instruction(&self, i: usize) -> Option<&Instruction> {
-        self.instructions.get(i - 1)
+    pub fn instruction(&self, i: Address) -> Option<&Instruction> {
+        self.instructions.get(i.0 - 1)
+    }
+
+    pub fn len(&self) -> Address {
+        Address(self.instructions.len())
     }
 
     pub fn standardize(mut self) -> Program {
-        let q = self.instructions.len();
+        let q = self.len();
         for inst in &mut self.instructions {
             inst.standardize(q);
         }
@@ -106,7 +151,7 @@ impl Program {
     }
 
     pub fn concatenate(mut self, mut other: Program) -> Program {
-        let q = self.instructions.len();
+        let q = self.len();
         for inst in &mut other.instructions {
             inst.r#move(q);
         }
@@ -114,10 +159,10 @@ impl Program {
         self
     }
 
-    pub fn call(self, destination: usize) -> Program {
+    pub fn call(self, destination: Register) -> Program {
         let l = self.offset;
         let mut other = Program {
-            inputs: self.inputs,
+            arity: self.arity,
             offset: l,
             instructions: vec![],
         };
@@ -125,21 +170,28 @@ impl Program {
             .instructions
             .iter()
             .map(Instruction::max)
+            .map(|r| r.0)
             .max()
             .unwrap_or(self.instructions.len());
-        for i in 0..self.inputs {
-            other.instructions.push(Instruction::Transfer(l + i + 1, i + 1));
+        for i in 0..self.arity {
+            other
+                .instructions
+                .push(Instruction::Transfer(Register(l.0 + i + 1), next(i)));
         }
-        for i in self.inputs..v {
-            other.instructions.push(Instruction::Zero(i + 1))
+        for i in self.arity..v {
+            other.instructions.push(Instruction::Zero(next(i)))
         }
         let other = other.standardize();
         let mut other = other.concatenate(self);
         other
             .instructions
-            .push(Instruction::Transfer(1, destination));
+            .push(Instruction::Transfer(Register(1), destination));
         other
     }
+}
+
+pub(crate) fn next(i: usize) -> Register {
+    Register(i + 1)
 }
 
 #[derive(Clone)]
@@ -148,15 +200,16 @@ pub struct TraceFrame {
 }
 
 impl TraceFrame {
-    fn program_counter(&self) -> usize {
-        self.get(0).try_into().unwrap()
+    fn program_counter(&self) -> Address {
+        self.get(Register(0)).try_into().unwrap()
     }
 
-    fn get(&self, r: usize) -> u64 {
-        *self.registers.get(r).unwrap_or(&0)
+    fn get(&self, r: Register) -> u64 {
+        *self.registers.get(r.0).unwrap_or(&0)
     }
 
-    fn set(&mut self, r: usize, v: u64) {
+    fn set(&mut self, r: Register, v: u64) {
+        let r = r.0;
         if self.registers.len() <= r {
             let needed = (r - self.registers.len()) + 1;
             self.registers.extend((0..needed).map(|_| 0));
@@ -170,8 +223,8 @@ impl TraceFrame {
         let mut next = TraceFrame {
             registers: self.registers.clone(),
         };
-        let pc = next.get(0);
-        next.set(0, pc + 1);
+        let pc = next.get(Register(0));
+        next.set(Register(0), pc + 1);
         next
     }
 }
@@ -208,7 +261,7 @@ impl Machine {
         self.current().registers.len()
     }
 
-    pub fn program_counter(&self) -> usize {
+    pub fn program_counter(&self) -> Address {
         self.registers()[0].try_into().unwrap()
     }
 
@@ -251,7 +304,7 @@ impl Machine {
             Instruction::Transfer(s, r) => next.set(*r, next.get(*s)),
             Instruction::Jump(a, b, j) => {
                 if next.get(*a) == next.get(*b) {
-                    next.set(0, (*j).try_into().unwrap());
+                    next.set(Register(0), (*j).try_into().unwrap());
                 }
             }
         }
@@ -301,13 +354,13 @@ impl std::fmt::Display for Machine {
 
 #[cfg(test)]
 mod test {
-    use crate::{URM, machine::{Instruction, Machine, Program}};
-
+    use super::*;
+    use crate::URM;
 
     fn example_2_1() -> Program {
         Program {
-            inputs: 1,
-            offset: 0,
+            arity: 1,
+            offset: Register(0),
             instructions: URM!(
                 J(1, 2, 6)
                 S(2)
@@ -339,8 +392,8 @@ mod test {
 
     #[test]
     fn call_copies_output_to_destination_using_one_based_registers() {
-        let succ = Program::new(1, 0, vec![Instruction::Successor(1)]);
-        let composed = succ.call(2);
+        let succ = Program::new(1, Register(0), vec![Instruction::Successor(1)]);
+        let composed = succ.call(Register(2));
         let mut machine = Machine::new(composed, vec![5]);
         machine.run();
         assert_eq!(machine.registers()[2], 6);
@@ -349,8 +402,8 @@ mod test {
     #[test]
     fn call_copies_input_from_offset_registers() {
         // offset=3: input lives at R4; preamble must Transfer(4,1) not Transfer(3,0).
-        let succ = Program::new(1, 3, vec![Instruction::Successor(1)]);
-        let composed = succ.call(5);
+        let succ = Program::new(1, Register(3), vec![Instruction::Successor(1)]);
+        let composed = succ.call(Register(5));
         // Arrange: R1=0, R2=0, R3=0, R4=7 (the actual input at offset+1).
         let mut machine = Machine::new(composed, vec![0, 0, 0, 7]);
         machine.run();
