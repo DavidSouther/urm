@@ -339,15 +339,22 @@ mod test {
 
     #[test]
     fn call_copies_output_to_destination_using_one_based_registers() {
-        // Successor program: S(1) computes R1+1, result stays in R1.
-        // offset=0 means the input is already in R1 before the call preamble runs.
-        // call(2) should produce: Transfer(1,1), S(1), Transfer(1,2)
-        // Running with R1=5 should leave R2=6.
         let succ = Program::new(1, 0, vec![Instruction::Successor(1)]);
         let composed = succ.call(2);
         let mut machine = Machine::new(composed, vec![5]);
         machine.run();
         assert_eq!(machine.registers()[2], 6);
+    }
+
+    #[test]
+    fn call_copies_input_from_offset_registers() {
+        // offset=3: input lives at R4; preamble must Transfer(4,1) not Transfer(3,0).
+        let succ = Program::new(1, 3, vec![Instruction::Successor(1)]);
+        let composed = succ.call(5);
+        // Arrange: R1=0, R2=0, R3=0, R4=7 (the actual input at offset+1).
+        let mut machine = Machine::new(composed, vec![0, 0, 0, 7]);
+        machine.run();
+        assert_eq!(machine.registers()[5], 8);
     }
 
     #[test]
